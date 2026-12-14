@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "COWLY",
+    "slug": "cowly",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "cowly",
+    "userInterfaceStyle": "automatic",
+    "splash": { "backgroundColor": "#123D2D", "resizeMode": "contain" },
+    "ios": { "supportsTablet": true, "bundleIdentifier": "com.cowly.app" },
+    "android": {
+      "package": "com.cowly.app",
+      "adaptiveIcon": { "backgroundColor": "#123D2D" }
+    },
+    "plugins": [
+      "expo-router", "expo-secure-store", "expo-sqlite",
+      ["expo-notifications", { "color": "#1D7652" }],
+      ["expo-image-picker", { "photosPermission": "COWLY needs photo access to attach cow and payment-proof images." }]
+    ],
+    "experiments": { "typedRoutes": true }
+  }
+}

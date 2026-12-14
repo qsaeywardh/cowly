@@ -1,0 +1,30 @@
+:root {
+  --deep: #123D2D; --emerald: #1D7652; --sage: #A7C4AF; --ivory: #F7F8F3;
+  --glass: rgba(255,255,255,0.65); --dark: #101C17; --gold: #C6AA72;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "IBM Plex Sans Arabic", Inter, system-ui, sans-serif;
+  background: linear-gradient(160deg, var(--ivory), #e6efe7); color: #14231B; }
+a { color: var(--emerald); text-decoration: none; }
+.shell { display: flex; min-height: 100vh; }
+.sidebar { width: 250px; padding: 24px; background: var(--deep); color: var(--ivory); }
+.sidebar h1 { letter-spacing: 4px; font-size: 24px; margin: 0 0 4px; }
+.sidebar p { color: var(--sage); font-size: 12px; margin: 0 0 24px; }
+.sidebar nav { display: grid; gap: 8px; }
+.sidebar nav a { color: var(--ivory); padding: 10px 14px; border-radius: 12px;
+  background: rgba(255,255,255,0.07); }
+.sidebar nav a:hover { background: rgba(255,255,255,0.16); }
+.main { flex: 1; padding: 32px; }
+.card { background: var(--glass); backdrop-filter: blur(14px);
+  border: 1px solid rgba(18,61,45,0.14); border-radius: 20px;
+  padding: 20px; margin-bottom: 16px;
+  box-shadow: 0 10px 30px rgba(18,61,45,0.08); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+.stat { font-size: 32px; font-weight: 700; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: start; padding: 10px; border-bottom: 1px solid rgba(18,61,45,0.12); }
+button, .btn { background: var(--emerald); color: #fff; border: 0; cursor: pointer;
+  padding: 10px 18px; border-radius: 12px; font: inherit; }
+button.danger { background: #B3261E; }
+input, textarea, select { width: 100%; padding: 12px; border-radius: 12px;
+  border: 1px solid rgba(18,61,45,0.25); font: inherit; margin-bottom: 12px; }

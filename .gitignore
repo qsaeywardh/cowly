@@ -1,0 +1,12 @@
+node_modules/
+.expo/
+.next/
+dist/
+build/
+*.log
+.env
+.env.*
+!.env.example
+ios/Pods/
+android/.gradle/
+.DS_Store

@@ -1,0 +1,15 @@
+project_id = "cowly"
+[api]
+port = 54321
+schemas = ["public", "storage", "graphql_public"]
+[db]
+port = 54322
+major_version = 15
+[auth]
+site_url = "cowly://"
+enable_signup = true
+[auth.email]
+enable_confirmations = true
+[storage]
+enabled = true
+file_size_limit = "50MiB"
