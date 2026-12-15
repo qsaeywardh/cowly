@@ -50,6 +50,12 @@
     "notification": {
       "icon": "./assets/notification-icon.png",
       "color": "#1D7652"
+    },
+    "owner": "qsaeywardhs-team",
+    "extra": {
+      "eas": {
+        "projectId": "d1035454-10a1-4700-90c2-3f7840511a68"
+      }
     }
   }
 }
