@@ -6,16 +6,19 @@ import { BodyText, Choice, Field, SectionTitle, SuccessCard, num, todayIso }
   from "../../src/components/forms";
 import { useTheme, fonts } from "../../src/theme";
 import { useFarmData } from "../../src/lib/useFarmData";
-import { cowRepository, milkRepository } from "../../src/lib/repositories";
+import { cowRepository, milkBulkRepository, milkRepository } from "../../src/lib/repositories";
+import { BarChart } from "../../src/components/charts";
 import { enqueueMutation, syncQueue } from "../../src/lib/offlineQueue";
-import { isValidDateString, summarizeMilk } from "@cowly/shared";
+import { addDays, isValidDateString, milkDailySeries, summarizeMilk } from "@cowly/shared";
 
 export default function Production() {
   const { theme } = useTheme();
   const { loading, error, farmId, data, reload } = useFarmData(async (id) => ({
     today: await milkRepository.today(id),
     cows: await cowRepository.list(id),
+    recent: await milkBulkRepository.recent(id, addDays(todayIso(), -29)),
   }));
+  const [chartDays, setChartDays] = useState<"14" | "30">("14");
   const cows = data?.cows ?? [];
   const [qty, setQty] = useState("");
   const [session, setSession] = useState<"morning" | "evening">("morning");
@@ -44,6 +47,14 @@ export default function Production() {
       {msg ? <ErrorState message={msg} /> : null}
       <SuccessCard message={ok} />
 
+      <Choice label="رسم الإنتاج اليومي" value={chartDays} onChange={setChartDays}
+        options={[["14", "آخر ١٤ يوماً"], ["30", "آخر ٣٠ يوماً"]]} />
+      <BarChart title={`إنتاج الحليب اليومي (آخر ${chartDays} يوماً)`} unit="لتر"
+        points={milkDailySeries((data?.recent ?? []).map((m: any) => ({
+          recordedOn: m.recorded_on, quantityLiters: Number(m.quantity_liters),
+        })), todayIso(), Number(chartDays)).map((d) => ({
+          label: d.date.slice(5), value: d.total,
+        }))} />
       <SectionTitle>إنتاج إجمالي سريع</SectionTitle>
       <GlassCard>
         {sessionChoice(session, setSession)}

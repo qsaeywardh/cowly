@@ -7,7 +7,8 @@ import { BodyText, Choice, Field, SectionTitle, SuccessCard, num, todayIso }
 import { useTheme, fonts } from "../../src/theme";
 import { useFarmData } from "../../src/lib/useFarmData";
 import { financeRepository } from "../../src/lib/repositories";
-import { summarizeFinance, isValidDateString, type FinanceKind } from "@cowly/shared";
+import { financeMonthlySeries, summarizeFinance, isValidDateString, type FinanceKind } from "@cowly/shared";
+import { BarChart } from "../../src/components/charts";
 
 const KINDS: [FinanceKind, string][] = [
   ["income", "إيراد"], ["milk_sale", "بيع حليب"], ["sale", "بيع"],
@@ -64,6 +65,21 @@ export default function Finance() {
           </View>
         ))}
 
+      <SectionTitle>الإيرادات والمصروفات شهرياً</SectionTitle>
+      {financeMonthlySeries((data?.tx ?? []).map((t: any) => ({
+        kind: t.kind, amount: Number(t.amount), currency: t.currency,
+        category: t.category, occurredOn: t.occurred_on,
+      })), 6, todayIso()).reduce<{ currency: string; points: any[] }[]>((acc, m) => {
+        const group = acc.find((g) => g.currency === m.currency)
+          ?? acc[acc.push({ currency: m.currency, points: [] }) - 1];
+        group.points.push({ label: m.month.slice(2), value: m.income, value2: m.expenses });
+        return acc;
+      }, []).map((g) => (
+        <BarChart key={g.currency} title={`آخر ٦ أشهر (${g.currency})`} points={g.points} />
+      ))}
+      {(data?.tx ?? []).length === 0
+        ? <EmptyState title="لا بيانات للرسم" body="سجّل عمليات مالية لتظهر الإيرادات والمصروفات الشهرية." />
+        : null}
       <SectionTitle>عملية مالية جديدة</SectionTitle>
       <GlassCard>
         <Choice label="النوع" value={kind} onChange={setKind} options={KINDS} />

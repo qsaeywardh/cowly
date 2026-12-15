@@ -5,9 +5,10 @@ import { ConfigBanner, EmptyState, ErrorState, GlassCard, LoadingState,
 import { BodyText, Choice, Field, SectionTitle, SuccessCard, num }
   from "../../src/components/forms";
 import { useTheme, fonts } from "../../src/theme";
-import { marketOrderRepository, marketRepository } from "../../src/lib/repositories";
+import { marketOrderRepository, marketRepository, sellerOrderRepository } from "../../src/lib/repositories";
 import { isSupabaseConfigured } from "../../src/lib/supabase";
-import { cartTotal, groupCartBySeller, type CartLine } from "@cowly/shared";
+import { allowedOrderTransitions, cartTotal, groupCartBySeller, type CartLine, type OrderStatus } from "@cowly/shared";
+import { router } from "expo-router";
 
 export const MARKET_CATEGORIES: [string, string][] = [
   ["feed", "الأعلاف"], ["milking_equipment", "معدات الحلب"],
@@ -117,6 +118,8 @@ export default function Market() {
           }} />
         </>)}
 
+      <PrimaryButton label="طلبات البيع الواردة إليّ"
+        onPress={() => router.push("/services/seller-orders" as never)} />
       <SectionTitle>طلباتي</SectionTitle>
       {orders.length === 0
         ? <EmptyState title="لا طلبات بعد" body="ستظهر هنا طلبات الشراء التي ترسلها وحالتها." /> : null}
@@ -127,6 +130,17 @@ export default function Market() {
           <BodyText>{`${String(o.created_at).slice(0, 10)}\n${(o.market_order_items ?? [])
             .map((i: any) => `• ${i.market_products?.name ?? "منتج"} × ${i.quantity}`)
             .join("\n")}`}</BodyText>
+          {allowedOrderTransitions(o.status as OrderStatus, "buyer").includes("cancelled") ? (
+            <PrimaryButton label="إلغاء الطلب" onPress={async () => {
+              setError(""); setOk("");
+              try {
+await sellerOrderRepository.transition(o.id, "cancelled");
+                setOk("أُلغي الطلب وأُعلم البائع."); load();
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "تعذّر إلغاء الطلب");
+              }
+            }} />
+          ) : null}
         </GlassCard>
       ))}
 

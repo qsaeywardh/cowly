@@ -5,7 +5,9 @@ import { ConfigBanner, EmptyState, ErrorState, GlassCard, LoadingState,
 import { BodyText, SectionTitle, SuccessCard, ToggleRow }
   from "../../src/components/forms";
 import { useTheme, fonts } from "../../src/theme";
-import { notificationRepository } from "../../src/lib/repositories";
+import { breedingRepository, farmRepository, healthRepository,
+  notificationRepository } from "../../src/lib/repositories";
+import { registerPushToken, scheduleFarmReminders } from "../../src/lib/push";
 import { isSupabaseConfigured } from "../../src/lib/supabase";
 
 const KIND_TOGGLES: [string, string][] = [
@@ -77,6 +79,44 @@ export default function Notifications() {
         ))}
       </GlassCard>
       <BodyText>تُحفظ التفضيلات في حسابك وتُستخدم عند إرسال التنبيهات.</BodyText>
+      <SectionTitle>الإشعارات الفورية والتذكيرات</SectionTitle>
+      <PrimaryButton label="تفعيل الإشعارات الفورية على هذا الجهاز" onPress={async () => {
+        setMsg(""); setOk("");
+        const result = await registerPushToken();
+        if (result.ok) setOk(result.message); else setMsg(result.message);
+      }} />
+      <PrimaryButton label="جدولة تذكيرات اللقاحات والولادات المتوقعة" onPress={async () => {
+        setMsg(""); setOk("");
+        try {
+          const farms = await farmRepository.myFarms();
+          if (!farms.length) { setMsg("أنشئ مزرعة أولاً لجدولة تذكيراتها."); return; }
+          const farmId = farms[0].id;
+          const [vaccinations, breeding] = await Promise.all([
+            healthRepository.vaccinations(farmId), breedingRepository.list(farmId)]);
+          const items = [
+            ...vaccinations.filter((v: any) => v.next_due_on).map((v: any) => ({
+              id: `vacc-${v.id}`, title: "لقاح مستحق",
+              body: `الجرعة القادمة من ${v.vaccine_name} بتاريخ ${v.next_due_on}`,
+              date: v.next_due_on,
+            })),
+            ...breeding.filter((b: any) => b.expected_calving_on).map((b: any) => ({
+              id: `calving-${b.id}`, title: "ولادة متوقعة",
+              body: `ولادة متوقعة بتاريخ ${b.expected_calving_on}`,
+              date: b.expected_calving_on,
+            })),
+          ];
+          const count = await scheduleFarmReminders(items);
+          setOk(count
+            ? `جُدول ${count} تذكيراً محلياً (قبل الموعد بيوم وفي يومه).`
+            : "لا مواعيد قادمة لجدولة تذكيرات لها.");
+        } catch (e) {
+          setMsg(e instanceof Error ? e.message : "تعذّرت جدولة التذكيرات");
+        }
+      }} />
+      <BodyText>
+        التذكيرات المحلية تعمل على جهازك من مواعيد مزرعتك الحقيقية. الإرسال عن بُعد
+        من الخادم يحتاج ربط مشروع EAS وبيانات اعتماد الإشعارات.
+      </BodyText>
     </Screen>
   );
 }

@@ -191,16 +191,17 @@ export const feedRepository = {
   addInventory: (input: Record<string, unknown>) => insertRow("inventory_items", input),
   updateInventory: (id: string, input: Record<string, unknown>) =>
     updateRow("inventory_items", id, input),
-  /** Records consumption then deducts stock (validated by shared deductStock).
-   *  Two writes, not one transaction — an atomic RPC is Phase 3 hardening. */
-  async recordConsumption(farmId: string, feedItemId: string, quantity: number,
-    consumedOn: string, cowId: string | null, newStock: number) {
-    const row = await insertRow("feed_consumption", {
-      farm_id: farmId, feed_item_id: feedItemId, cow_id: cowId,
-      quantity, consumed_on: consumedOn,
+  /** Atomic deduction + consumption row via the consume_feed RPC
+   *  (migration 202612150005): farm membership and stock are checked
+   *  server-side in one transaction. */
+  async recordConsumption(_farmId: string, feedItemId: string, quantity: number,
+    consumedOn: string, cowId: string | null, _newStock?: number) {
+    const { data, error } = await requireSupabase().rpc("consume_feed", {
+      p_feed_item_id: feedItemId, p_quantity: quantity,
+      p_consumed_on: consumedOn, p_cow_id: cowId,
     });
-    await updateRow("feed_items", feedItemId, { quantity: newStock });
-    return row;
+    if (error) throw error;
+    return data;
   },
 };
 
@@ -227,14 +228,15 @@ export const milkBulkRepository = {
 };
 
 export const cowPhotoRepository = {
-  /** Uploads to the private cow-images bucket under the uploader's folder
-   *  (the bucket RLS policy requires that prefix), then stores the path on
-   *  the cow and as an attachment row. */
+  /** Uploads to the private cow-images bucket under the FARM folder
+   *  (farm_id/cow_id-...) so farm members can read it under the Phase 3
+   *  storage policy; legacy uploader-folder photos stay readable via
+   *  cows.photo_url matching. */
   async upload(cowId: string, farmId: string, localUri: string) {
     const db = requireSupabase();
     const userId = await currentUserId();
     const ext = (localUri.split(".").pop() ?? "jpg").split("?")[0].toLowerCase();
-    const path = `${userId}/${cowId}-${Date.now()}.${ext}`;
+    const path = `${farmId}/${cowId}-${Date.now()}.${ext}`;
     const response = await fetch(localUri);
     const body = await response.arrayBuffer();
     const { error } = await db.storage.from("cow-images")
@@ -322,5 +324,184 @@ export const notificationRepository = {
         updated_at: new Date().toISOString() }, { onConflict: "user_id" })
       .select().single();
     if (error) throw error; return data;
+  },
+};
+
+// ---------- Phase 3: vet/dairy portals, seller orders, reports, push ----------
+export const profileRepository = {
+  async updateMine(input: Record<string, unknown>) {
+    const userId = await currentUserId();
+    return updateRow("profiles", userId, input);
+  },
+  /** Opt-in directory of vets/companies/suppliers (RLS: visible + active). */
+  async directory(role?: string) {
+    let q = requireSupabase().from("profiles")
+      .select("id, full_name, role, bio, credentials, license_number, specialization, organization_name, city, country, phone")
+      .eq("is_directory_visible", true).eq("is_active", true);
+    if (role) q = q.eq("role", role);
+    const { data, error } = await q.order("full_name");
+    if (error) throw error; return data ?? [];
+  },
+};
+
+export const linkRepository = {
+  /** Farms that opted in to discovery (vet/dairy roles only, via RLS). */
+  async discoverableFarms() {
+    const { data, error } = await requireSupabase().from("farms")
+      .select("id, name, country, city, is_discoverable")
+      .eq("is_discoverable", true).order("name");
+    if (error) throw error; return data ?? [];
+  },
+  async setFarmDiscoverable(farmId: string, value: boolean) {
+    return updateRow("farms", farmId, { is_discoverable: value });
+  },
+  async myVetLinks() {
+    const userId = await currentUserId();
+    const { data, error } = await requireSupabase().from("vet_farm_links")
+      .select("*, farms(name, city, country)").eq("veterinarian_id", userId)
+      .order("created_at", { ascending: false });
+    if (error) throw error; return data ?? [];
+  },
+  async myDairyLinks() {
+    const userId = await currentUserId();
+    const { data, error } = await requireSupabase().from("dairy_company_links")
+      .select("*, farms(name, city, country)").eq("company_user_id", userId)
+      .order("created_at", { ascending: false });
+    if (error) throw error; return data ?? [];
+  },
+  /** Creates a PENDING request for self only; approval is farm-admin-only. */
+  async requestVetLink(farmId: string) {
+    const userId = await currentUserId();
+    const row = await insertRow("vet_farm_links",
+      { farm_id: farmId, veterinarian_id: userId, status: "pending" });
+    await notifyLink("vet", row.id);
+    return row;
+  },
+  async requestDairyLink(farmId: string, contractNotes?: string) {
+    const userId = await currentUserId();
+    const row = await insertRow("dairy_company_links", {
+      farm_id: farmId, company_user_id: userId, status: "pending",
+      contract_notes: contractNotes || null,
+    });
+    await notifyLink("dairy", row.id);
+    return row;
+  },
+  /** Requests addressed to a farm the caller administers. */
+  async farmVetRequests(farmId: string) {
+    const { data, error } = await requireSupabase().from("vet_farm_links")
+      .select("*, profiles(full_name, credentials, license_number, specialization, phone, city)")
+      .eq("farm_id", farmId).order("created_at", { ascending: false });
+    if (error) throw error; return data ?? [];
+  },
+  async farmDairyRequests(farmId: string) {
+    const { data, error } = await requireSupabase().from("dairy_company_links")
+      .select("*, profiles(full_name, organization_name, phone, city)")
+      .eq("farm_id", farmId).order("created_at", { ascending: false });
+    if (error) throw error; return data ?? [];
+  },
+  async decideVetLink(id: string, status: "approved" | "rejected" | "revoked") {
+    const row = await updateRow("vet_farm_links", id, { status });
+    await notifyLink("vet", id);
+    return row;
+  },
+  async decideDairyLink(id: string, status: "approved" | "rejected" | "revoked") {
+    const row = await updateRow("dairy_company_links", id, { status });
+    await notifyLink("dairy", id);
+    return row;
+  },
+};
+async function notifyLink(kind: "vet" | "dairy", linkId: string) {
+  // Best-effort: the link change itself already succeeded under RLS.
+  await requireSupabase().rpc("notify_link_counterparty",
+    { p_kind: kind, p_link_id: linkId }).then(() => undefined, () => undefined);
+}
+
+export const vetRepository = {
+  /** Approved linked farms only (RLS can_read_farm). */
+  async approvedFarms() {
+    const links = await linkRepository.myVetLinks();
+    return links.filter((l: any) => l.status === "approved");
+  },
+  cows: (farmId: string) => cowRepository.list(farmId),
+  health: (farmId: string) => healthRepository.records(farmId),
+  vaccinations: (farmId: string) => healthRepository.vaccinations(farmId),
+  async myVisits() {
+    const userId = await currentUserId();
+    const { data, error } = await requireSupabase().from("vet_visits")
+      .select("*, farms(name)").eq("veterinarian_id", userId)
+      .order("scheduled_at", { ascending: true });
+    if (error) throw error; return data ?? [];
+  },
+  addVisit: (input: Record<string, unknown>) => insertRow("vet_visits", input),
+  completeVisit: (id: string, report?: string) => healthRepository.completeVisit(id, report),
+  async cancelVisit(id: string) {
+    return updateRow("vet_visits", id, { status: "cancelled" });
+  },
+};
+
+export const dairyRepository = {
+  async approvedFarms() {
+    const links = await linkRepository.myDairyLinks();
+    return links.filter((l: any) => l.status === "approved");
+  },
+  async deliveries(farmIds?: string[]) {
+    let q = requireSupabase().from("milk_deliveries")
+      .select("*, farms(name)").order("delivered_on", { ascending: false }).limit(300);
+    if (farmIds?.length) q = q.in("farm_id", farmIds);
+    const { data, error } = await q;
+    if (error) throw error; return data ?? [];
+  },
+  addDelivery: (input: Record<string, unknown>) => insertRow("milk_deliveries", input),
+  async invoices() {
+    const { data, error } = await requireSupabase().from("invoices")
+      .select("*, farms(name)").order("created_at", { ascending: false }).limit(200);
+    if (error) throw error; return data ?? [];
+  },
+  async addInvoice(input: Record<string, unknown>) {
+    return insertRow("invoices", { ...input, issuer_id: await currentUserId() });
+  },
+  setInvoiceStatus: (id: string, status: string) => updateRow("invoices", id, { status }),
+};
+
+export const sellerOrderRepository = {
+  async incoming() {
+    const userId = await currentUserId();
+    const { data, error } = await requireSupabase().from("market_orders")
+      .select("*, market_order_items(quantity, unit_price, market_products(name))")
+      .eq("seller_id", userId).order("created_at", { ascending: false });
+    if (error) throw error; return data ?? [];
+  },
+  /** Transition is validated in shared logic, RLS and a DB guard trigger;
+   *  the counterparty is notified through a security-definer RPC. */
+  async transition(orderId: string, status: string) {
+    const row = await updateRow("market_orders", orderId, { status });
+    await requireSupabase().rpc("notify_order_counterparty", { p_order_id: orderId })
+      .then(() => undefined, () => undefined);
+    return row;
+  },
+};
+
+export const reportRepository = {
+  async milkRange(farmId: string, from: string, to: string) {
+    const { data, error } = await requireSupabase().from("milk_records")
+      .select("*, cows(tag_number, name)").eq("farm_id", farmId)
+      .gte("recorded_on", from).lte("recorded_on", to).order("recorded_on").limit(2000);
+    if (error) throw error; return data ?? [];
+  },
+  async financeRange(farmId: string, from: string, to: string) {
+    const { data, error } = await requireSupabase().from("finance_transactions")
+      .select("*").eq("farm_id", farmId)
+      .gte("occurred_on", from).lte("occurred_on", to).order("occurred_on").limit(2000);
+    if (error) throw error; return data ?? [];
+  },
+  cows: (farmId: string) => cowRepository.list(farmId),
+};
+
+export const pushTokenRepository = {
+  async save(token: string, platform: string) {
+    const userId = await currentUserId();
+    const { error } = await requireSupabase().from("push_tokens")
+      .upsert({ user_id: userId, token, platform }, { onConflict: "token" });
+    if (error) throw error;
   },
 };
