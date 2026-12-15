@@ -4,7 +4,7 @@ const NAV: [string, string][] = [
   ["/admin", "لوحة التحكم"], ["/admin/users", "المستخدمون"],
   ["/admin/farms", "المزارع"], ["/admin/products", "المنتجات"],
   ["/admin/subscriptions", "الباقات والاشتراكات"],
-  ["/admin/payments", "مدفوعات شام كاش"], ["/admin/cms", "المحتوى CMS"],
+  ["/admin/payments", "مدفوعات شام كاش"], ["/admin/cms", "المحتوى CMS"], ["/admin/media", "الوسائط"],
   ["/admin/founder", "صفحة المؤسس"],
   ["/admin/feature-flags", "المزايا Feature Flags"],
 ];

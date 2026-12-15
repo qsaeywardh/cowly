@@ -1,4 +1,5 @@
 import { requireSupabase } from "./supabase";
+import { productImagePath, validateProductPhotos } from "@cowly/shared";
 /** Thin repository layer over Supabase. RLS decides what each user can see. */
 export const authRepository = {
   async signIn(email: string, password: string) {
@@ -296,6 +297,59 @@ export const marketOrderRepository = {
     const { data, error } = await requireSupabase().from("market_products")
       .select("*").eq("seller_id", userId).order("created_at", { ascending: false });
     if (error) throw error; return data ?? [];
+  },
+};
+
+export const favoriteRepository = {
+  /** Own favorites only — RLS (favorites_all) restricts rows to auth.uid(). */
+  async myFavoriteIds(): Promise<string[]> {
+    const userId = await currentUserId();
+    const { data, error } = await requireSupabase().from("market_favorites")
+      .select("product_id").eq("user_id", userId);
+    if (error) throw error;
+    return (data ?? []).map((r: any) => r.product_id as string);
+  },
+  async setFavorite(productId: string, favorite: boolean) {
+    const userId = await currentUserId();
+    const db = requireSupabase();
+    const { error } = favorite
+      ? await db.from("market_favorites")
+          .upsert({ user_id: userId, product_id: productId },
+            { onConflict: "user_id,product_id" })
+      : await db.from("market_favorites").delete()
+          .eq("user_id", userId).eq("product_id", productId);
+    if (error) throw error;
+  },
+};
+
+export const productPhotoRepository = {
+  /** Uploads seller photos to the public product-images bucket under the
+   *  seller's own folder (storage policy requires folder = auth.uid()),
+   *  returns the storage paths to store in market_products.image_paths. */
+  async uploadPhotos(localUris: string[]): Promise<string[]> {
+    const uris = validateProductPhotos(localUris);
+    if (uris.length === 0) return [];
+    const db = requireSupabase();
+    const userId = await currentUserId();
+    const stamp = Date.now();
+    const paths: string[] = [];
+    for (let i = 0; i < uris.length; i++) {
+      const path = productImagePath(userId, stamp, i, uris[i]);
+      const ext = path.split(".").pop() ?? "jpg";
+      const body = await (await fetch(uris[i])).arrayBuffer();
+      const { error } = await db.storage.from("product-images")
+        .upload(path, body, { contentType: `image/${ext === "jpg" ? "jpeg" : ext}` });
+      if (error) throw error;
+      paths.push(path);
+    }
+    return paths;
+  },
+  publicUrl(path: string): string | null {
+    if (/^https?:\/\//.test(path)) return path;
+    try {
+      return requireSupabase().storage.from("product-images")
+        .getPublicUrl(path).data.publicUrl;
+    } catch { return null; }
   },
 };
 

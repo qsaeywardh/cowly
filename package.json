@@ -2,13 +2,23 @@
   "name": "cowly",
   "version": "0.1.0",
   "private": true,
-  "description": "COWLY — The Operating System for Cattle Farming",
-  "workspaces": ["apps/*", "packages/*"],
+  "description": "COWLY \u2014 The Operating System for Cattle Farming",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "test": "node --test packages/shared/test/*.test.ts",
     "typecheck:shared": "npx -y -p typescript@5.7.2 tsc -p packages/shared/tsconfig.json --noEmit",
     "mobile": "npm --workspace @cowly/mobile run start",
     "admin": "npm --workspace @cowly/admin run dev"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  },
+  "overrides": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "@types/react": "18.3.33"
+  }
 }

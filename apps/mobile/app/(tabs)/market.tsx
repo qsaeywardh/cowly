@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Text } from "react-native";
+import { Image, Text, View } from "react-native";
+import * as ImagePicker from "expo-image-picker";
 import { ConfigBanner, EmptyState, ErrorState, GlassCard, LoadingState,
   PrimaryButton, Screen } from "../../src/components/ui";
 import { BodyText, Choice, Field, SectionTitle, SuccessCard, num }
   from "../../src/components/forms";
 import { useTheme, fonts } from "../../src/theme";
-import { marketOrderRepository, marketRepository, sellerOrderRepository } from "../../src/lib/repositories";
+import { favoriteRepository, marketOrderRepository, marketRepository, productPhotoRepository, sellerOrderRepository } from "../../src/lib/repositories";
 import { isSupabaseConfigured } from "../../src/lib/supabase";
-import { allowedOrderTransitions, cartTotal, groupCartBySeller, type CartLine, type OrderStatus } from "@cowly/shared";
+import { allowedOrderTransitions, cartTotal, filterFavorites, groupCartBySeller, toggleFavoriteId, MAX_PRODUCT_PHOTOS, type CartLine, type OrderStatus } from "@cowly/shared";
 import { router } from "expo-router";
 
 export const MARKET_CATEGORIES: [string, string][] = [
@@ -35,6 +36,9 @@ export default function Market() {
   const [pPrice, setPPrice] = useState(""); const [pCurrency, setPCurrency] = useState("SYP");
   const [pStock, setPStock] = useState(""); const [pCountry, setPCountry] = useState("");
   const [pDesc, setPDesc] = useState("");
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
+  const [favOnly, setFavOnly] = useState(false);
+  const [pPhotos, setPPhotos] = useState<string[]>([]);
   const load = useCallback(async () => {
     if (!isSupabaseConfigured) { setLoading(false); return; }
     setLoading(true); setError("");
@@ -42,12 +46,23 @@ export default function Market() {
       setProducts(await marketRepository.listProducts());
       setOrders(await marketOrderRepository.myOrders().catch(() => []));
       setMyProducts(await marketOrderRepository.myProducts().catch(() => []));
+      setFavoriteIds(new Set(await favoriteRepository.myFavoriteIds().catch(() => [])));
     } catch (e) {
       setError(e instanceof Error ? e.message : "تعذّر تحميل السوق");
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
-  const visible = category ? products.filter((p) => p.category === category) : products;
+  const byCategory = category ? products.filter((p) => p.category === category) : products;
+  const visible = favOnly ? filterFavorites(byCategory, favoriteIds) : byCategory;
+  const toggleFavorite = async (productId: string) => {
+    const next = toggleFavoriteId(favoriteIds, productId);
+    setFavoriteIds(next); setError("");
+    try { await favoriteRepository.setFavorite(productId, next.has(productId)); }
+    catch (e) {
+      setFavoriteIds(favoriteIds);
+      setError(e instanceof Error ? e.message : "تعذّر تحديث المفضلة. سجّل الدخول أولاً.");
+    }
+  };
   const addToCart = (p: any) => {
     setCart((prev) => {
       const existing = prev.find((l) => l.productId === p.id);
@@ -68,9 +83,13 @@ export default function Market() {
       <SuccessCard message={ok} />
       <Choice label="الفئة" value={category} onChange={setCategory}
         options={[["", "الكل"], ...MARKET_CATEGORIES]} />
+      <Choice label="العرض" value={favOnly ? "fav" : "all"}
+        onChange={(v) => setFavOnly(v === "fav")}
+        options={[["all", "كل المنتجات"], ["fav", "المفضلة فقط"]]} />
       {!loading && visible.length === 0 ? (
-        <EmptyState title="لا توجد منتجات منشورة بعد"
-          body="ستظهر هنا المنتجات التي ينشرها البائعون وتراجعها إدارة المنصة." />
+        <EmptyState title={favOnly ? "لا منتجات مفضلة بعد" : "لا توجد منتجات منشورة بعد"}
+          body={favOnly ? "اضغط «أضف إلى المفضلة» على أي منتج ليظهر هنا."
+            : "ستظهر هنا المنتجات التي ينشرها البائعون وتراجعها إدارة المنصة."} />
       ) : null}
       {visible.map((p) => (
         <GlassCard key={p.id}>
@@ -78,6 +97,17 @@ export default function Market() {
           <BodyText>{`${catLabel(p.category)} · ${p.price} ${p.currency}${
             p.country ? ` · ${p.country}` : ""} · المتوفر: ${p.stock}`}</BodyText>
           {p.description ? <BodyText>{p.description}</BodyText> : null}
+          {(p.image_paths ?? []).length > 0 ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {(p.image_paths as string[]).map((path) => {
+                const url = productPhotoRepository.publicUrl(path);
+                return url ? <Image key={path} source={{ uri: url }}
+                  style={{ width: 96, height: 96, borderRadius: 12 }} /> : null;
+              })}
+            </View>) : null}
+          <PrimaryButton
+            label={favoriteIds.has(p.id) ? "إزالة من المفضلة" : "أضف إلى المفضلة"}
+            onPress={() => toggleFavorite(p.id)} />
           <PrimaryButton label={p.stock > 0 ? "أضف إلى السلة" : "غير متوفر"}
             disabled={p.stock <= 0} onPress={() => addToCart(p)} />
         </GlassCard>
@@ -156,6 +186,30 @@ await sellerOrderRepository.transition(o.id, "cancelled");
           keyboardType="numeric" />
         <Field label="الدولة" value={pCountry} onChangeText={setPCountry} />
         <Field label="الوصف" value={pDesc} onChangeText={setPDesc} multiline />
+        <BodyText>{`صور المنتج (${pPhotos.length}/${MAX_PRODUCT_PHOTOS})`}</BodyText>
+        {pPhotos.length > 0 ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {pPhotos.map((uri, i) => (
+              <View key={`${uri}-${i}`}>
+                <Image source={{ uri }} style={{ width: 80, height: 80, borderRadius: 12 }} />
+                <PrimaryButton label="حذف" onPress={() =>
+                  setPPhotos(pPhotos.filter((_, j) => j !== i))} />
+              </View>))}
+          </View>) : null}
+        <PrimaryButton label="إضافة صور من المعرض" disabled={pPhotos.length >= MAX_PRODUCT_PHOTOS}
+          onPress={async () => {
+            setError("");
+            const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (!perm.granted) { setError("يلزم إذن الوصول إلى الصور."); return; }
+            const r = await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ["images"], allowsMultipleSelection: true,
+              selectionLimit: MAX_PRODUCT_PHOTOS - pPhotos.length, quality: 0.8,
+            });
+            if (!r.canceled) {
+              setPPhotos([...pPhotos, ...r.assets.map((a) => a.uri)]
+                .slice(0, MAX_PRODUCT_PHOTOS));
+            }
+          }} />
       </GlassCard>
       <PrimaryButton label="إرسال المنتج للمراجعة" onPress={async () => {
         setError(""); setOk("");
@@ -165,12 +219,15 @@ await sellerOrderRepository.transition(o.id, "cancelled");
           setError("أدخل اسم المنتج وسعراً وكمية صحيحة."); return;
         }
         try {
+          const imagePaths = await productPhotoRepository.uploadPhotos(pPhotos);
           await marketOrderRepository.addProduct({
             name: pName.trim(), category: pCategory, price,
             currency: pCurrency.trim() || "SYP", stock,
             country: pCountry.trim() || null, description: pDesc.trim() || null,
+            image_paths: imagePaths,
           });
-          setOk("أُرسل منتجك لمراجعة الإدارة قبل النشر."); setPName(""); setPPrice(""); load();
+          setOk("أُرسل منتجك لمراجعة الإدارة قبل النشر.");
+          setPName(""); setPPrice(""); setPPhotos([]); load();
         } catch (e) {
           setError(e instanceof Error ? e.message : "تعذّر إرسال المنتج. سجّل الدخول أولاً.");
         }

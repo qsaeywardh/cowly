@@ -6,17 +6,50 @@
     "orientation": "portrait",
     "scheme": "cowly",
     "userInterfaceStyle": "automatic",
-    "splash": { "backgroundColor": "#123D2D", "resizeMode": "contain" },
-    "ios": { "supportsTablet": true, "bundleIdentifier": "com.cowly.app" },
+    "splash": {
+      "image": "./assets/splash.png",
+      "backgroundColor": "#123D2D",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.cowly.app"
+    },
     "android": {
       "package": "com.cowly.app",
-      "adaptiveIcon": { "backgroundColor": "#123D2D" }
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#123D2D"
+      }
     },
     "plugins": [
-      "expo-router", "expo-secure-store", "expo-sqlite",
-      ["expo-notifications", { "color": "#1D7652" }],
-      ["expo-image-picker", { "photosPermission": "COWLY needs photo access to attach cow and payment-proof images." }]
+      "expo-router",
+      "expo-secure-store",
+      "expo-sqlite",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#1D7652"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "COWLY needs photo access to attach cow and payment-proof images."
+        }
+      ]
     ],
-    "experiments": { "typedRoutes": true }
+    "experiments": {
+      "typedRoutes": true
+    },
+    "icon": "./assets/icon.png",
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "notification": {
+      "icon": "./assets/notification-icon.png",
+      "color": "#1D7652"
+    }
   }
 }
