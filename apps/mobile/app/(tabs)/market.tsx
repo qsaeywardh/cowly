@@ -1,36 +1,173 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Text } from "react-native";
-import { ConfigBanner, EmptyState, ErrorState, GlassCard, LoadingState, Screen } from "../../src/components/ui";
+import { ConfigBanner, EmptyState, ErrorState, GlassCard, LoadingState,
+  PrimaryButton, Screen } from "../../src/components/ui";
+import { BodyText, Choice, Field, SectionTitle, SuccessCard, num }
+  from "../../src/components/forms";
 import { useTheme, fonts } from "../../src/theme";
-import { marketRepository } from "../../src/lib/repositories";
+import { marketOrderRepository, marketRepository } from "../../src/lib/repositories";
 import { isSupabaseConfigured } from "../../src/lib/supabase";
-export const MARKET_CATEGORIES = ["الأعلاف", "معدات الحلب", "المعدات الزراعية",
-  "مستلزمات الأبقار", "أجهزة الاستشعار", "خدمات بيطرية", "خدمات زراعية",
-  "منتجات الألبان", "أبقار وعجول"];
+import { cartTotal, groupCartBySeller, type CartLine } from "@cowly/shared";
+
+export const MARKET_CATEGORIES: [string, string][] = [
+  ["feed", "الأعلاف"], ["milking_equipment", "معدات الحلب"],
+  ["farm_equipment", "المعدات الزراعية"], ["cow_supplies", "مستلزمات الأبقار"],
+  ["sensors", "أجهزة الاستشعار"], ["vet_services", "خدمات بيطرية"],
+  ["agri_services", "خدمات زراعية"], ["dairy_products", "منتجات الألبان"],
+  ["cattle", "أبقار وعجول"],
+];
+const catLabel = (c: string) => MARKET_CATEGORIES.find(([v]) => v === c)?.[1] ?? c;
+const ORDER_STATUS: Record<string, string> = {
+  pending: "بانتظار تأكيد البائع", confirmed: "مؤكد", shipped: "قيد الشحن",
+  delivered: "تم التسليم", cancelled: "ملغى",
+};
 export default function Market() {
   const { theme } = useTheme();
   const [products, setProducts] = useState<any[]>([]);
-  const [error, setError] = useState(""); const [loading, setLoading] = useState(isSupabaseConfigured);
-  useEffect(() => {
+  const [orders, setOrders] = useState<any[]>([]);
+  const [myProducts, setMyProducts] = useState<any[]>([]);
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [category, setCategory] = useState("");
+  const [error, setError] = useState(""); const [ok, setOk] = useState("");
+  const [loading, setLoading] = useState(isSupabaseConfigured);
+  const [pName, setPName] = useState(""); const [pCategory, setPCategory] = useState("feed");
+  const [pPrice, setPPrice] = useState(""); const [pCurrency, setPCurrency] = useState("SYP");
+  const [pStock, setPStock] = useState(""); const [pCountry, setPCountry] = useState("");
+  const [pDesc, setPDesc] = useState("");
+  const load = useCallback(async () => {
     if (!isSupabaseConfigured) { setLoading(false); return; }
-    marketRepository.listProducts().then(setProducts)
-      .catch((e) => setError(e instanceof Error ? e.message : "تعذّر تحميل السوق"))
-      .finally(() => setLoading(false));
+    setLoading(true); setError("");
+    try {
+      setProducts(await marketRepository.listProducts());
+      setOrders(await marketOrderRepository.myOrders().catch(() => []));
+      setMyProducts(await marketOrderRepository.myProducts().catch(() => []));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذّر تحميل السوق");
+    } finally { setLoading(false); }
   }, []);
+  useEffect(() => { load(); }, [load]);
+  const visible = category ? products.filter((p) => p.category === category) : products;
+  const addToCart = (p: any) => {
+    setCart((prev) => {
+      const existing = prev.find((l) => l.productId === p.id);
+      if (existing) return prev.map((l) => l.productId === p.id
+        ? { ...l, quantity: Math.min(l.quantity + 1, p.stock || l.quantity + 1) } : l);
+      return [...prev, { productId: p.id, sellerId: p.seller_id, name: p.name,
+        unitPrice: Number(p.price), currency: p.currency, quantity: 1 }];
+    });
+  };
+  const changeQty = (productId: string, delta: number) =>
+    setCart((prev) => prev.map((l) => l.productId === productId
+      ? { ...l, quantity: l.quantity + delta } : l).filter((l) => l.quantity > 0));
   return (
-    <Screen title="سوق COWLY" subtitle={MARKET_CATEGORIES.join(" · ")}>
+    <Screen title="سوق COWLY" subtitle="منتجات وخدمات منشورة بعد مراجعة إدارة المنصة">
       <ConfigBanner />
       {loading ? <LoadingState /> : null}
       {error ? <ErrorState message={error} /> : null}
-      {!loading && products.length === 0 ? (
+      <SuccessCard message={ok} />
+      <Choice label="الفئة" value={category} onChange={setCategory}
+        options={[["", "الكل"], ...MARKET_CATEGORIES]} />
+      {!loading && visible.length === 0 ? (
         <EmptyState title="لا توجد منتجات منشورة بعد"
           body="ستظهر هنا المنتجات التي ينشرها البائعون وتراجعها إدارة المنصة." />
       ) : null}
-      {products.map((p) => (
+      {visible.map((p) => (
         <GlassCard key={p.id}>
           <Text style={{ color: theme.text, fontFamily: fonts.arabicBold }}>{p.name}</Text>
-          <Text style={{ color: theme.muted, fontFamily: fonts.arabic }}>
-            {p.price} {p.currency} · {p.country ?? ""}</Text>
+          <BodyText>{`${catLabel(p.category)} · ${p.price} ${p.currency}${
+            p.country ? ` · ${p.country}` : ""} · المتوفر: ${p.stock}`}</BodyText>
+          {p.description ? <BodyText>{p.description}</BodyText> : null}
+          <PrimaryButton label={p.stock > 0 ? "أضف إلى السلة" : "غير متوفر"}
+            disabled={p.stock <= 0} onPress={() => addToCart(p)} />
+        </GlassCard>
+      ))}
+
+      <SectionTitle>سلة الطلب</SectionTitle>
+      {cart.length === 0
+        ? <EmptyState title="السلة فارغة" body="أضف منتجات من القائمة أعلاه ثم أرسل طلب الشراء." />
+        : (<>
+          {cart.map((l) => (
+            <GlassCard key={l.productId}>
+              <Text style={{ color: theme.text, fontFamily: fonts.arabicBold }}>{l.name}</Text>
+              <BodyText>{`${l.quantity} × ${l.unitPrice} ${l.currency} = ${
+                l.quantity * l.unitPrice} ${l.currency}`}</BodyText>
+              <PrimaryButton label="+" onPress={() => changeQty(l.productId, 1)} />
+              <PrimaryButton label="−" onPress={() => changeQty(l.productId, -1)} />
+            </GlassCard>
+          ))}
+          <GlassCard>
+            <BodyText>{cartTotal(cart).map((t) => `الإجمالي: ${t.total} ${t.currency}`).join("\n")}</BodyText>
+          </GlassCard>
+          <PrimaryButton label="إرسال طلب الشراء" onPress={async () => {
+            setError(""); setOk("");
+            try {
+              const groups = groupCartBySeller(cart).map((lines) => ({
+                sellerId: lines[0].sellerId, currency: lines[0].currency,
+                total: cartTotal(lines)[0].total,
+                items: lines.map((l) => ({ productId: l.productId,
+                  quantity: l.quantity, unitPrice: l.unitPrice })),
+              }));
+              const created = await marketOrderRepository.submitCart(groups);
+              setCart([]);
+              setOk(`أُرسل طلبك (${created.length} طلب) وبانتظار تأكيد البائع.`);
+              load();
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "تعذّر إرسال الطلب. سجّل الدخول أولاً.");
+            }
+          }} />
+        </>)}
+
+      <SectionTitle>طلباتي</SectionTitle>
+      {orders.length === 0
+        ? <EmptyState title="لا طلبات بعد" body="ستظهر هنا طلبات الشراء التي ترسلها وحالتها." /> : null}
+      {orders.map((o) => (
+        <GlassCard key={o.id}>
+          <Text style={{ color: theme.text, fontFamily: fonts.arabicBold }}>
+            {o.total} {o.currency} · {ORDER_STATUS[o.status] ?? o.status}</Text>
+          <BodyText>{`${String(o.created_at).slice(0, 10)}\n${(o.market_order_items ?? [])
+            .map((i: any) => `• ${i.market_products?.name ?? "منتج"} × ${i.quantity}`)
+            .join("\n")}`}</BodyText>
+        </GlassCard>
+      ))}
+
+      <SectionTitle>بيع منتج</SectionTitle>
+      <BodyText>يُرسل منتجك لمراجعة إدارة المنصة قبل نشره في السوق.</BodyText>
+      <GlassCard>
+        <Field label="اسم المنتج *" value={pName} onChangeText={setPName} />
+        <Choice label="الفئة" value={pCategory} onChange={setPCategory}
+          options={MARKET_CATEGORIES} />
+        <Field label="السعر *" value={pPrice} onChangeText={setPPrice} keyboardType="decimal-pad" />
+        <Field label="العملة" value={pCurrency} onChangeText={setPCurrency} />
+        <Field label="الكمية المتوفرة" value={pStock} onChangeText={setPStock}
+          keyboardType="numeric" />
+        <Field label="الدولة" value={pCountry} onChangeText={setPCountry} />
+        <Field label="الوصف" value={pDesc} onChangeText={setPDesc} multiline />
+      </GlassCard>
+      <PrimaryButton label="إرسال المنتج للمراجعة" onPress={async () => {
+        setError(""); setOk("");
+        const price = num(pPrice); const stock = pStock ? Math.trunc(num(pStock)) : 0;
+        if (!pName.trim() || !Number.isFinite(price) || price < 0
+          || !Number.isFinite(stock) || stock < 0) {
+          setError("أدخل اسم المنتج وسعراً وكمية صحيحة."); return;
+        }
+        try {
+          await marketOrderRepository.addProduct({
+            name: pName.trim(), category: pCategory, price,
+            currency: pCurrency.trim() || "SYP", stock,
+            country: pCountry.trim() || null, description: pDesc.trim() || null,
+          });
+          setOk("أُرسل منتجك لمراجعة الإدارة قبل النشر."); setPName(""); setPPrice(""); load();
+        } catch (e) {
+          setError(e instanceof Error ? e.message : "تعذّر إرسال المنتج. سجّل الدخول أولاً.");
+        }
+      }} />
+      {myProducts.length > 0 ? <SectionTitle>منتجاتي</SectionTitle> : null}
+      {myProducts.map((p) => (
+        <GlassCard key={p.id}>
+          <Text style={{ color: theme.text, fontFamily: fonts.arabicBold }}>{p.name}</Text>
+          <BodyText>{`${p.price} ${p.currency} · الحالة: ${
+            p.status === "published" ? "منشور" : p.status === "pending_review"
+              ? "بانتظار المراجعة" : p.status}`}</BodyText>
         </GlassCard>
       ))}
     </Screen>
